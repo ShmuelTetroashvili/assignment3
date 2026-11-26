@@ -1,0 +1,19 @@
+# Google OAuth credentials & secrets (never commit or copy into this repo)
+token.json
+client_secret*.json
+credentials.json
+.env
+.env.*
+
+# Local agent/MCP config (contains local paths)
+.agents/
+
+# Python & uv artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+dist/
+build/
