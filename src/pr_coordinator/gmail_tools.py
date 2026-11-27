@@ -15,6 +15,7 @@ from pr_coordinator.gmail_parser import (
     extract_body_and_attachments,
     extract_headers,
     format_gmail_http_error,
+    validate_address_list,
 )
 
 MAX_SEARCH_RESULTS = 25
@@ -78,18 +79,14 @@ def read_email_impl(service: Any, message_id: str) -> dict[str, Any]:
     clean_id = (message_id or "").strip()
     if not clean_id:
         raise ValueError("message_id must be a non-empty string.")
-
     try:
-        detail = (
-            service.users().messages().get(userId="me", id=clean_id, format="full").execute()
-        )
+        detail = service.users().messages().get(userId="me", id=clean_id, format="full").execute()
     except HttpError as exc:
         raise format_gmail_http_error(exc, f"read message {clean_id}") from exc
 
     payload = detail.get("payload") or {}
     headers = extract_headers(payload.get("headers"))
     body_text, attachments = extract_body_and_attachments(payload)
-
     return {
         "message_id": detail.get("id", clean_id),
         "thread_id": detail.get("threadId", ""),
@@ -111,18 +108,20 @@ def create_draft_impl(
     subject: str,
     body: str,
     thread_id: str = "",
+    cc: str = "",
 ) -> dict[str, Any]:
-    """Create a Gmail draft email only (never sends). Supports optional threading."""
-    clean_to = (to or "").strip()
+    """Create a Gmail draft email only (never sends). Supports optional threading and CC."""
+    clean_to = validate_address_list(to or "", "to")
     clean_subject = (subject or "").strip()
     clean_thread = (thread_id or "").strip()
-    if not clean_to or "@" not in clean_to:
-        raise ValueError("to must be a valid recipient email address.")
+    clean_cc = validate_address_list(cc, "cc") if (cc or "").strip() else ""
     if not clean_subject:
         raise ValueError("subject must be a non-empty string.")
 
     message = EmailMessage()
     message["To"] = clean_to
+    if clean_cc:
+        message["Cc"] = clean_cc
     message["Subject"] = clean_subject
     message.set_content(body or "")
 
@@ -144,5 +143,6 @@ def create_draft_impl(
         "message_id": draft_msg.get("id", ""),
         "thread_id": draft_msg.get("threadId", clean_thread),
         "to": clean_to,
+        "cc": clean_cc,
         "subject": clean_subject,
     }

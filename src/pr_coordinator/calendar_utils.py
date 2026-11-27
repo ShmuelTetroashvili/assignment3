@@ -34,9 +34,7 @@ def parse_iso_datetime(value: str, field_name: str) -> datetime:
     """Parse an ISO 8601 datetime string into an Asia/Jerusalem aware datetime."""
     raw = (value or "").strip()
     if not raw or ("T" not in raw and " " not in raw):
-        raise ValueError(
-            f"{field_name} must be an ISO 8601 datetime (e.g., '2026-12-01T11:00:00')."
-        )
+        raise ValueError(f"{field_name} must be an ISO 8601 datetime (e.g., '2026-12-01T11:00:00').")
     normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
     try:
         parsed = datetime.fromisoformat(normalized)
@@ -61,30 +59,36 @@ def fetch_calendar_items(
     time_min: datetime,
     time_max: datetime,
     action: str,
+    max_pages: int = 10,
 ) -> list[dict[str, Any]]:
-    """Fetch expanded single events from the primary calendar within a window."""
-    try:
-        response = (
-            service.events()
-            .list(
-                calendarId="primary",
-                timeMin=time_min.isoformat(),
-                timeMax=time_max.isoformat(),
-                singleEvents=True,
-                orderBy="startTime",
-                timeZone=TIMEZONE_NAME,
-            )
-            .execute()
-        )
-    except HttpError as exc:
-        raise format_calendar_http_error(exc, action) from exc
-    return list(response.get("items") or [])
+    """Fetch expanded single events across pages from the primary calendar."""
+    items: list[dict[str, Any]] = []
+    page_token: str | None = None
+    for _ in range(max_pages):
+        params: dict[str, Any] = {
+            "calendarId": "primary",
+            "timeMin": time_min.isoformat(),
+            "timeMax": time_max.isoformat(),
+            "singleEvents": True,
+            "orderBy": "startTime",
+            "timeZone": TIMEZONE_NAME,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        try:
+            response = service.events().list(**params).execute()
+        except HttpError as exc:
+            raise format_calendar_http_error(exc, action) from exc
+        items.extend(response.get("items") or [])
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            break
+    return items
 
 
 def format_event(event: dict[str, Any]) -> dict[str, Any]:
     """Serialize a Google Calendar event into a concise dictionary."""
-    start_obj = event.get("start") or {}
-    end_obj = event.get("end") or {}
+    start_obj, end_obj = event.get("start") or {}, event.get("end") or {}
     attendees = [
         {"email": a.get("email", ""), "response_status": a.get("responseStatus", "")}
         for a in (event.get("attendees") or [])
@@ -111,9 +115,7 @@ def event_to_busy_interval(
     """Convert a Google Calendar event to a clamped busy interval within the window."""
     if event.get("status") == "cancelled" or event.get("transparency") == "transparent":
         return None
-    start_obj = event.get("start") or {}
-    end_obj = event.get("end") or {}
-
+    start_obj, end_obj = event.get("start") or {}, event.get("end") or {}
     if "dateTime" in start_obj and "dateTime" in end_obj:
         ev_start = parse_iso_datetime(start_obj["dateTime"], "event start")
         ev_end = parse_iso_datetime(end_obj["dateTime"], "event end")
@@ -122,15 +124,11 @@ def event_to_busy_interval(
         ev_end = datetime.combine(dt_date.fromisoformat(end_obj["date"]), time(0, 0), tzinfo=TZ)
     else:
         return None
-
-    clamped_start = max(ev_start, window_start)
-    clamped_end = min(ev_end, window_end)
+    clamped_start, clamped_end = max(ev_start, window_start), min(ev_end, window_end)
     return (clamped_start, clamped_end) if clamped_end > clamped_start else None
 
 
-def merge_intervals(
-    intervals: list[tuple[datetime, datetime]],
-) -> list[tuple[datetime, datetime]]:
+def merge_intervals(intervals: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
     """Merge overlapping or contiguous datetime intervals."""
     if not intervals:
         return []

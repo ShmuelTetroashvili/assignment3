@@ -1,9 +1,10 @@
-"""Tests for MCP tool registration, safety boundaries, and stdio JSON-RPC handshake."""
+"""Tests for MCP tool/prompt registration, safety boundaries, and stdio JSON-RPC."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 
@@ -21,46 +22,81 @@ EXPECTED_TOOLS = {
 
 
 class TestMcpRegistration:
-    def test_server_name_and_exact_tool_set(self) -> None:
+    def test_server_name_tools_and_prompt(self) -> None:
         assert mcp.name == "pr-coordinator"
         tools = asyncio.run(mcp.list_tools())
         names = {tool.name for tool in tools}
         assert names == EXPECTED_TOOLS
-
         for tool in tools:
             assert tool.description and len(tool.description.strip()) > 20
-            # Ensure no send or delete tools are advertised.
             assert "delete" not in tool.name.lower()
             assert "send" not in tool.name.lower()
 
-    def test_stdio_initialize_and_tools_list(self) -> None:
-        init_req = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "pytest-client", "version": "1.0.0"},
-            },
-        }
-        initialized_notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        list_req = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
-        payload = "\n".join(json.dumps(m) for m in (init_req, initialized_notif, list_req)) + "\n"
+        prompts = asyncio.run(mcp.list_prompts())
+        assert {prompt.name for prompt in prompts} == {"pr_inbox_triage"}
 
-        proc = subprocess.run(
+    def test_stdio_handshake_tools_prompts_and_error_call(self) -> None:
+        env = {**os.environ, "GOOGLE_PRIVATE_DIR": ""}
+        proc = subprocess.Popen(
             [sys.executable, "-m", "pr_coordinator"],
-            input=payload,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            capture_output=True,
-            timeout=15,
-            check=False,
+            env=env,
         )
-        assert proc.returncode == 0, proc.stderr
+        assert proc.stdin is not None and proc.stdout is not None
 
-        responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-        by_id = {msg["id"]: msg for msg in responses if "id" in msg}
-        assert 1 in by_id and 2 in by_id
-        assert by_id[1]["result"]["serverInfo"]["name"] == "pr-coordinator"
-        tool_names = {t["name"] for t in by_id[2]["result"]["tools"]}
-        assert tool_names == EXPECTED_TOOLS
+        def _send(msg: dict) -> None:
+            proc.stdin.write(json.dumps(msg) + "\n")
+            proc.stdin.flush()
+
+        def _read_by_id(target_id: int) -> dict:
+            for _ in range(10):
+                line = proc.stdout.readline()
+                assert line, "Server closed stdout unexpectedly."
+                parsed = json.loads(line)
+                if parsed.get("id") == target_id:
+                    return parsed
+            raise AssertionError(f"Did not receive response for id={target_id}")
+
+        try:
+            _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "pytest-client", "version": "1.0.0"},
+                    },
+                }
+            )
+            init_resp = _read_by_id(1)
+            assert init_resp["result"]["serverInfo"]["name"] == "pr-coordinator"
+
+            _send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            _send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+            assert {t["name"] for t in _read_by_id(2)["result"]["tools"]} == EXPECTED_TOOLS
+
+            _send({"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}})
+            assert {p["name"] for p in _read_by_id(3)["result"]["prompts"]} == {"pr_inbox_triage"}
+
+            _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_draft",
+                        "arguments": {"to": "bad-email", "subject": "Hi", "body": "Body"},
+                    },
+                }
+            )
+            call_resp = _read_by_id(4)
+            assert call_resp["result"]["isError"] is True
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=10)
+        assert proc.returncode == 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from email.utils import parseaddr
 import html
 import re
 from typing import Any
@@ -12,7 +13,20 @@ from googleapiclient.errors import HttpError
 _STYLE_SCRIPT_RE = re.compile(r"(?is)<(style|script)\b[^>]*>.*?</\1>")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _WANTED_HEADERS = {"from", "to", "cc", "subject", "date"}
+
+
+def validate_address_list(raw: str, field_name: str) -> str:
+    """Validate one or more comma-separated email addresses."""
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    if not parts:
+        raise ValueError(f"{field_name} must contain a valid email address.")
+    for item in parts:
+        _, addr = parseaddr(item)
+        if not _EMAIL_RE.match(addr):
+            raise ValueError(f"{field_name} contains an invalid email address: '{item}'.")
+    return ", ".join(parts)
 
 
 def format_gmail_http_error(exc: HttpError, action: str) -> RuntimeError:

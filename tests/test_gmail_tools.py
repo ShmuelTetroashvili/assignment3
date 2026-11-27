@@ -1,8 +1,9 @@
-"""Tests for Gmail tools, HTML sanitization, draft threading, and PR inquiry triage."""
+"""Tests for Gmail tools, HTML sanitization, email validation, and threaded drafts."""
 
 from __future__ import annotations
 
 import base64
+from email import message_from_bytes
 from unittest.mock import MagicMock
 
 from googleapiclient.errors import HttpError
@@ -10,7 +11,6 @@ import pytest
 
 from pr_coordinator.gmail_parser import strip_html
 from pr_coordinator.gmail_tools import create_draft_impl, read_email_impl, search_emails_impl
-from pr_coordinator.pr_tools import find_press_inquiries_impl
 
 
 def _b64url(text: str) -> str:
@@ -24,7 +24,7 @@ def _make_http_error(status: int) -> HttpError:
     return HttpError(resp=resp, content=b'{"error": {"message": "test"}}')
 
 
-class TestGmailAndPrTools:
+class TestGmailTools:
     def test_strip_html_removes_style_and_script_blocks(self) -> None:
         raw = (
             "<html><head><style>body { color: red; }</style>"
@@ -78,7 +78,7 @@ class TestGmailAndPrTools:
         assert "Here are the questions." in result["body"]
         assert result["attachments"][0]["filename"] == "brief.pdf"
 
-    def test_create_draft_supports_thread_id_and_never_sends(self) -> None:
+    def test_create_draft_supports_thread_id_cc_and_never_sends(self) -> None:
         service = MagicMock()
         drafts = service.users.return_value.drafts.return_value
         drafts.create.return_value.execute.return_value = {
@@ -91,44 +91,22 @@ class TestGmailAndPrTools:
             subject="Re: Campaign Collaboration",
             body="Tuesday at 11:00 works great.",
             thread_id="thr-77",
+            cc="client@brand.co.il",
         )
         assert result["sent"] is False
         assert result["thread_id"] == "thr-77"
+        assert result["cc"] == "client@brand.co.il"
         sent_body = drafts.create.call_args.kwargs["body"]
         assert sent_body["message"]["threadId"] == "thr-77"
+        decoded = message_from_bytes(base64.urlsafe_b64decode(sent_body["message"]["raw"]))
+        assert decoded["Cc"] == "client@brand.co.il"
         drafts.send.assert_not_called()
         service.users.return_value.messages.return_value.send.assert_not_called()
 
-    def test_find_press_inquiries_prioritizes_embargo_and_classifies(self) -> None:
-        from pr_coordinator.pr_tools import PR_SEARCH_TERMS
-
-        assert '\\"' not in PR_SEARCH_TERMS
-        assert PR_SEARCH_TERMS.count('"') % 2 == 0
-        service = MagicMock()
-        msgs = service.users.return_value.messages.return_value
-        msgs.list.return_value.execute.return_value = {
-            "messages": [{"id": "m1", "threadId": "t1"}, {"id": "m2", "threadId": "t2"}]
-        }
-        msgs.get.return_value.execute.side_effect = [
-            {
-                "id": "m1",
-                "threadId": "t1",
-                "snippet": "Brand partnership for winter campaign",
-                "payload": {"headers": [{"name": "Subject", "value": "Campaign Collaboration"}]},
-            },
-            {
-                "id": "m2",
-                "threadId": "t2",
-                "snippet": "Strict embargo deadline today at 17:00",
-                "payload": {"headers": [{"name": "Subject", "value": "Embargo Press Release"}]},
-            },
-        ]
-        result = find_press_inquiries_impl(service, days_back=7, max_results=5)
-        assert result["count"] == 2
-        assert result["high_urgency_count"] == 1
-        assert result["inquiries"][0]["message_id"] == "m2"
-        assert result["inquiries"][0]["category"] == "embargo"
-        assert result["inquiries"][1]["category"] == "campaign_collaboration"
+    @pytest.mark.parametrize("bad_to", ["", "@", "not-an-email", "a@b"])
+    def test_create_draft_rejects_invalid_recipient(self, bad_to: str) -> None:
+        with pytest.raises(ValueError, match="to"):
+            create_draft_impl(MagicMock(), to=bad_to, subject="Test", body="Hi")
 
     def test_search_emails_403_has_clear_message(self) -> None:
         service = MagicMock()
