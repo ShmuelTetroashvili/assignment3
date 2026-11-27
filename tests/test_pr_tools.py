@@ -7,9 +7,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from pr_coordinator.pr_tools import (
+    PR_GUIDELINES_URI,
     PR_SEARCH_TERMS,
+    build_pr_triage_prompt,
     classify_pr_email,
     find_press_inquiries_impl,
+    get_pr_guidelines,
 )
 
 
@@ -25,7 +28,7 @@ class TestPrTriageTools:
             subject="WordPress immediate security update",
             snippet="Express shipping confirmation for solar panel order",
         )
-        assert category == "media_inquiry"
+        assert category == "unclassified"
         assert urgency == "normal"
         assert matched == []
 
@@ -39,11 +42,15 @@ class TestPrTriageTools:
         assert "ראיון" in matched
         assert "דחופה" in matched
 
-    def test_find_press_inquiries_excludes_drafts_sent_and_prioritizes_embargo(self) -> None:
+    def test_find_press_inquiries_excludes_noise_promotions_social_and_prioritizes_embargo(self) -> None:
         service = MagicMock()
         msgs = service.users.return_value.messages.return_value
         msgs.list.return_value.execute.return_value = {
-            "messages": [{"id": "m1", "threadId": "t1"}, {"id": "m2", "threadId": "t2"}]
+            "messages": [
+                {"id": "m1", "threadId": "t1"},
+                {"id": "m2", "threadId": "t2"},
+                {"id": "m3", "threadId": "t3"},
+            ]
         }
         msgs.get.return_value.execute.side_effect = [
             {
@@ -58,16 +65,32 @@ class TestPrTriageTools:
                 "snippet": "Strict embargo deadline today at 17:00",
                 "payload": {"headers": [{"name": "Subject", "value": "Embargo Press Release"}]},
             },
+            {
+                "id": "m3",
+                "threadId": "t3",
+                "snippet": "Express shipping update for your order",
+                "payload": {"headers": [{"name": "Subject", "value": "WordPress newsletter"}]},
+            },
         ]
         result = find_press_inquiries_impl(service, days_back=7, max_results=5)
         sent_query = msgs.list.call_args.kwargs["q"]
         assert "-in:drafts -in:sent" in sent_query
+        assert "-category:promotions -category:social" in sent_query
         assert "newer_than:7d" in sent_query
         assert result["count"] == 2
         assert result["high_urgency_count"] == 1
-        assert result["inquiries"][0]["message_id"] == "m2"
+        assert "unclassified" not in result["category_counts"]
+        assert [item["message_id"] for item in result["inquiries"]] == ["m2", "m1"]
         assert result["inquiries"][0]["category"] == "embargo"
         assert result["inquiries"][1]["category"] == "campaign_collaboration"
+
+    def test_guidelines_and_prompt_reference_resource(self) -> None:
+        guidelines = get_pr_guidelines()
+        assert "Embargo" in guidelines
+        assert "Asia/Jerusalem" in guidelines
+        prompt = build_pr_triage_prompt(days_back=10)
+        assert PR_GUIDELINES_URI in prompt
+        assert "10 days" in prompt
 
     def test_find_press_inquiries_rejects_bool_days_back(self) -> None:
         with pytest.raises(ValueError, match="days_back"):

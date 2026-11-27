@@ -8,14 +8,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pr_coordinator.calendar_tools import (
-    create_event_impl,
-    find_free_slots_impl,
-    list_events_impl,
-)
+from pr_coordinator.calendar_tools import create_event_impl, find_free_slots_impl, list_events_impl
 from pr_coordinator.calendar_utils import TIMEZONE_NAME
 
 TZ = ZoneInfo(TIMEZONE_NAME)
+
+
+def _ev(eid: str, start: str, end: str, **extra: str) -> dict:
+    return {"id": eid, "status": "confirmed", "start": {"dateTime": start}, "end": {"dateTime": end}, **extra}
 
 
 class TestCalendarTools:
@@ -25,31 +25,14 @@ class TestCalendarTools:
         events_api.list.return_value.execute.side_effect = [
             {
                 "items": [
-                    {
-                        "id": "e1",
-                        "summary": "Media Briefing",
-                        "status": "confirmed",
-                        "start": {"dateTime": "2026-11-27T11:00:00+02:00"},
-                        "end": {"dateTime": "2026-11-27T12:00:00+02:00"},
-                    },
+                    _ev("e1", "2026-11-27T11:00:00+02:00", "2026-11-27T12:00:00+02:00", summary="Media Briefing"),
                     {"id": "e2", "summary": "Cancelled Call", "status": "cancelled"},
                 ],
                 "nextPageToken": "page-2",
             },
-            {
-                "items": [
-                    {
-                        "id": "e3",
-                        "summary": "Press Launch",
-                        "status": "confirmed",
-                        "start": {"dateTime": "2026-11-28T15:00:00+02:00"},
-                        "end": {"dateTime": "2026-11-28T16:00:00+02:00"},
-                    }
-                ]
-            },
+            {"items": [_ev("e3", "2026-11-28T15:00:00+02:00", "2026-11-28T16:00:00+02:00", summary="Press Launch")]},
         ]
-        anchor = datetime(2026, 11, 26, 15, 0, tzinfo=TZ)
-        result = list_events_impl(service, days_ahead=5, now=anchor)
+        result = list_events_impl(service, days_ahead=5, now=datetime(2026, 11, 26, 15, 0, tzinfo=TZ))
 
         assert result["timezone"] == "Asia/Jerusalem"
         assert result["count"] == 2
@@ -61,44 +44,46 @@ class TestCalendarTools:
         service = MagicMock()
         service.events.return_value.list.return_value.execute.return_value = {
             "items": [
-                {
-                    "id": "b1",
-                    "status": "confirmed",
-                    "start": {"dateTime": "2026-11-27T09:30:00+02:00"},
-                    "end": {"dateTime": "2026-11-27T11:00:00+02:00"},
-                },
-                {
-                    "id": "b2",
-                    "status": "confirmed",
-                    "start": {"dateTime": "2026-11-27T10:30:00+02:00"},
-                    "end": {"dateTime": "2026-11-27T12:00:00+02:00"},
-                },
-                {
-                    "id": "free-reminder",
-                    "status": "confirmed",
-                    "transparency": "transparent",
-                    "start": {"dateTime": "2026-11-27T13:00:00+02:00"},
-                    "end": {"dateTime": "2026-11-27T14:00:00+02:00"},
-                },
-                {
-                    "id": "b3",
-                    "status": "confirmed",
-                    "start": {"dateTime": "2026-11-27T15:00:00+02:00"},
-                    "end": {"dateTime": "2026-11-27T17:45:00+02:00"},
-                },
+                _ev("b1", "2026-11-27T09:30:00+02:00", "2026-11-27T11:00:00+02:00"),
+                _ev("b2", "2026-11-27T10:30:00+02:00", "2026-11-27T12:00:00+02:00"),
+                _ev("free", "2026-11-27T13:00:00+02:00", "2026-11-27T14:00:00+02:00", transparency="transparent"),
+                _ev("b3", "2026-11-27T15:00:00+02:00", "2026-11-27T17:45:00+02:00"),
             ]
         }
-        result = find_free_slots_impl(service, date="2026-11-27", duration_minutes=45)
+        result = find_free_slots_impl(
+            service, date="2026-11-27", duration_minutes=45, now=datetime(2026, 11, 27, 8, 0, tzinfo=TZ)
+        )
         assert result["busy_blocks_count"] == 2
         assert result["free_slots_count"] == 1
         assert result["free_slots"][0]["start_local"] == "12:00"
         assert result["free_slots"][0]["end_local"] == "15:00"
 
+    def test_find_free_slots_skips_past_slots_when_date_is_today(self) -> None:
+        service = MagicMock()
+        service.events.return_value.list.return_value.execute.return_value = {
+            "items": [
+                _ev("b1", "2026-11-27T10:00:00+02:00", "2026-11-27T11:00:00+02:00"),
+                _ev("b2", "2026-11-27T15:00:00+02:00", "2026-11-27T16:00:00+02:00"),
+            ]
+        }
+        midday = find_free_slots_impl(
+            service, date="2026-11-27", duration_minutes=30, now=datetime(2026, 11, 27, 13, 15, 30, tzinfo=TZ)
+        )
+        assert [(s["start_local"], s["end_local"]) for s in midday["free_slots"]] == [
+            ("13:16", "15:00"),
+            ("16:00", "18:00"),
+        ]
+        after_hours = find_free_slots_impl(
+            service, date="2026-11-27", duration_minutes=30, now=datetime(2026, 11, 27, 18, 5, tzinfo=TZ)
+        )
+        assert after_hours["free_slots"] == []
+
     def test_find_free_slots_supports_custom_hours_and_validates(self) -> None:
         service = MagicMock()
         service.events.return_value.list.return_value.execute.return_value = {"items": []}
         result = find_free_slots_impl(
-            service, date="2026-12-01", duration_minutes=60, workday_start="08:00", workday_end="20:00"
+            service, date="2026-12-01", duration_minutes=60, workday_start="08:00", workday_end="20:00",
+            now=datetime(2026, 11, 27, 15, 0, tzinfo=TZ),
         )
         assert result["working_hours"] == "08:00-20:00"
         assert result["free_slots"][0]["duration_minutes"] == 720

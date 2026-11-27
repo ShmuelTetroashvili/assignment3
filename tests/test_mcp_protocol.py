@@ -35,7 +35,13 @@ class TestMcpRegistration:
         prompts = asyncio.run(mcp.list_prompts())
         assert {prompt.name for prompt in prompts} == {"pr_inbox_triage"}
 
-    def test_stdio_handshake_tools_prompts_and_error_call(self) -> None:
+        resources = asyncio.run(mcp.list_resources())
+        assert {str(res.uri) for res in resources} == {"pr://guidelines"}
+
+        prompt_result = asyncio.run(mcp.get_prompt("pr_inbox_triage", {"days_back": 7}))
+        assert "pr://guidelines" in prompt_result.messages[0].content.text
+
+    def test_stdio_handshake_tools_prompts_resources_and_error_call(self) -> None:
         env = {**os.environ, "GOOGLE_PRIVATE_DIR": ""}
         proc = subprocess.Popen(
             [sys.executable, "-m", "pr_coordinator"],
@@ -83,10 +89,18 @@ class TestMcpRegistration:
             _send({"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}})
             assert {p["name"] for p in _read_by_id(3)["result"]["prompts"]} == {"pr_inbox_triage"}
 
+            _send({"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {}})
+            assert {r["uri"] for r in _read_by_id(4)["result"]["resources"]} == {"pr://guidelines"}
+
+            _send({"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "pr://guidelines"}})
+            contents = _read_by_id(5)["result"]["contents"]
+            assert contents and contents[0]["uri"] == "pr://guidelines"
+            assert "Embargo" in contents[0]["text"]
+
             _send(
                 {
                     "jsonrpc": "2.0",
-                    "id": 4,
+                    "id": 6,
                     "method": "tools/call",
                     "params": {
                         "name": "create_draft",
@@ -94,7 +108,7 @@ class TestMcpRegistration:
                     },
                 }
             )
-            call_resp = _read_by_id(4)
+            call_resp = _read_by_id(6)
             assert call_resp["result"]["isError"] is True
         finally:
             proc.stdin.close()

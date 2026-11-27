@@ -1,7 +1,7 @@
 """FastMCP stdio server for pr-coordinator.
 
-Exposes 7 safe PR coordination tools and 1 PR workflow prompt across Gmail
-(read & draft only) and Google Calendar (Asia/Jerusalem). Never sends or deletes.
+Exposes 7 safe PR tools, 1 PR workflow prompt, and 1 read-only guidelines resource
+across Gmail (read & draft only) and Google Calendar (Asia/Jerusalem). Never sends/deletes.
 """
 
 from __future__ import annotations
@@ -12,18 +12,12 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from pr_coordinator.calendar_tools import (
-    create_event_impl,
-    find_free_slots_impl,
-    list_events_impl,
-)
-from pr_coordinator.gmail_tools import (
-    create_draft_impl,
-    read_email_impl,
-    search_emails_impl,
-)
+from pr_coordinator.calendar_tools import create_event_impl, find_free_slots_impl, list_events_impl
+from pr_coordinator.gmail_tools import create_draft_impl, read_email_impl, search_emails_impl
 from pr_coordinator.google_client import get_calendar_service, get_gmail_service
-from pr_coordinator.pr_tools import build_pr_triage_prompt, find_press_inquiries_impl
+from pr_coordinator.pr_tools import (
+    PR_GUIDELINES_URI, build_pr_triage_prompt, find_press_inquiries_impl, get_pr_guidelines,
+)
 
 logging.basicConfig(
     level=logging.WARNING,
@@ -51,7 +45,7 @@ def search_emails(query: str, max_results: int = 10) -> dict[str, Any]:
 
 @mcp.tool()
 def read_email(message_id: str) -> dict[str, Any]:
-    """Read full headers, plain-text body, and attachments of one Gmail message.
+    """Read full headers (including message_id_header), plain-text body, and attachments.
 
     Read-only (never modifies or deletes). Args: message_id from search/triage.
     """
@@ -62,11 +56,10 @@ def read_email(message_id: str) -> dict[str, Any]:
 def find_press_inquiries(days_back: int = 14, max_results: int = 10) -> dict[str, Any]:
     """Find and triage incoming English/Hebrew PR emails (campaigns, interviews, embargoes).
 
-    Read-only; excludes drafts/sent. Args: days_back (1-365), max_results (1-25).
+    Read-only; excludes drafts/sent/promotions/social and unclassified noise.
+    Args: days_back (1-365), max_results (1-25).
     """
-    return find_press_inquiries_impl(
-        get_gmail_service(), days_back=days_back, max_results=max_results
-    )
+    return find_press_inquiries_impl(get_gmail_service(), days_back=days_back, max_results=max_results)
 
 
 @mcp.tool()
@@ -76,13 +69,15 @@ def create_draft(
     body: str,
     thread_id: str = "",
     cc: str = "",
+    in_reply_to: str = "",
 ) -> dict[str, Any]:
     """Save a plain-text Gmail DRAFT only (never sends).
 
-    Args: to (email), subject, body, optional thread_id for threaded reply, optional cc.
+    Args: to, subject, body, optional thread_id, cc, and in_reply_to (RFC 2822 Message-ID).
     """
     return create_draft_impl(
-        get_gmail_service(), to=to, subject=subject, body=body, thread_id=thread_id, cc=cc
+        get_gmail_service(), to=to, subject=subject, body=body,
+        thread_id=thread_id, cc=cc, in_reply_to=in_reply_to,
     )
 
 
@@ -104,14 +99,11 @@ def find_free_slots(
 ) -> dict[str, Any]:
     """Find continuous free slots on date (YYYY-MM-DD) in Asia/Jerusalem time.
 
-    Read-only. Args: date, duration_minutes (1-1440), workday_start/end (HH:MM).
+    Read-only; excludes past slots when date is today. Args: date, duration_minutes, workday_start/end.
     """
     return find_free_slots_impl(
-        get_calendar_service(),
-        date=date,
-        duration_minutes=duration_minutes,
-        workday_start=workday_start,
-        workday_end=workday_end,
+        get_calendar_service(), date=date, duration_minutes=duration_minutes,
+        workday_start=workday_start, workday_end=workday_end,
     )
 
 
@@ -127,8 +119,14 @@ def create_event(
     Create-only (never deletes). Args: title, ISO 8601 start/end (naive = Asia/Jerusalem).
     """
     return create_event_impl(
-        get_calendar_service(), title=title, start=start, end=end, description=description
+        get_calendar_service(), title=title, start=start, end=end, description=description,
     )
+
+
+@mcp.resource(PR_GUIDELINES_URI, mime_type="text/markdown")
+def pr_guidelines() -> str:
+    """Read-only PR/media response, embargo, scheduling, and safety guidelines."""
+    return get_pr_guidelines()
 
 
 @mcp.prompt()

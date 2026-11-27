@@ -14,7 +14,15 @@ _STYLE_SCRIPT_RE = re.compile(r"(?is)<(style|script)\b[^>]*>.*?</\1>")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_WANTED_HEADERS = {"from", "to", "cc", "subject", "date"}
+_WANTED_HEADERS = {"from", "to", "cc", "subject", "date", "message-id"}
+
+
+def validate_in_reply_to(raw: str) -> str:
+    """Validate an optional RFC 2822 Message-ID header for threaded replies."""
+    clean = (raw or "").strip()
+    if "\r" in clean or "\n" in clean:
+        raise ValueError("in_reply_to must not contain newline characters.")
+    return clean
 
 
 def validate_address_list(raw: str, field_name: str) -> str:

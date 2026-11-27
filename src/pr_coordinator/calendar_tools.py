@@ -12,15 +12,8 @@ from typing import Any
 from googleapiclient.errors import HttpError
 
 from pr_coordinator.calendar_utils import (
-    TIMEZONE_NAME,
-    TZ,
-    event_to_busy_interval,
-    fetch_calendar_items,
-    format_calendar_http_error,
-    format_event,
-    merge_intervals,
-    parse_hhmm,
-    parse_iso_datetime,
+    TIMEZONE_NAME, TZ, event_to_busy_interval, fetch_calendar_items,
+    format_calendar_http_error, format_event, merge_intervals, parse_hhmm, parse_iso_datetime,
 )
 
 
@@ -62,6 +55,8 @@ def find_free_slots_impl(
     duration_minutes: int = 30,
     workday_start: str = "09:00",
     workday_end: str = "18:00",
+    *,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Find free slots on ``date`` (YYYY-MM-DD) within Asia/Jerusalem working hours."""
     raw_date = (date or "").strip()
@@ -85,8 +80,15 @@ def find_free_slots_impl(
     merged_busy = merge_intervals(busy)
     min_delta = timedelta(minutes=duration_minutes)
 
-    free_slots: list[dict[str, Any]] = []
+    anchor = (now or datetime.now(TZ)).astimezone(TZ)
     cursor = work_start
+    if target_date == anchor.date():
+        cutoff = anchor.replace(second=0, microsecond=0)
+        if anchor.second or anchor.microsecond:
+            cutoff += timedelta(minutes=1)
+        cursor = max(work_start, cutoff)
+
+    free_slots: list[dict[str, Any]] = []
     for busy_start, busy_end in merged_busy:
         if busy_start - cursor >= min_delta:
             free_slots.append(_make_slot(cursor, busy_start))

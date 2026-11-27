@@ -67,7 +67,10 @@ class TestGmailTools:
             "snippet": "Hello PR team",
             "payload": {
                 "mimeType": "multipart/mixed",
-                "headers": [{"name": "Subject", "value": "Embargo details"}],
+                "headers": [
+                    {"name": "Subject", "value": "Embargo details"},
+                    {"name": "Message-ID", "value": "<msg-2@news.example.com>"},
+                ],
                 "parts": [
                     {"mimeType": "text/plain", "body": {"data": _b64url("Here are the questions.")}},
                     {"mimeType": "application/pdf", "filename": "brief.pdf", "body": {"size": 2048}},
@@ -75,10 +78,11 @@ class TestGmailTools:
             },
         }
         result = read_email_impl(service, message_id="m2")
+        assert result["message_id_header"] == "<msg-2@news.example.com>"
         assert "Here are the questions." in result["body"]
         assert result["attachments"][0]["filename"] == "brief.pdf"
 
-    def test_create_draft_supports_thread_id_cc_and_never_sends(self) -> None:
+    def test_create_draft_supports_thread_id_cc_in_reply_to_and_never_sends(self) -> None:
         service = MagicMock()
         drafts = service.users.return_value.drafts.return_value
         drafts.create.return_value.execute.return_value = {
@@ -92,16 +96,26 @@ class TestGmailTools:
             body="Tuesday at 11:00 works great.",
             thread_id="thr-77",
             cc="client@brand.co.il",
+            in_reply_to="<orig-77@outlet.com>",
         )
         assert result["sent"] is False
         assert result["thread_id"] == "thr-77"
         assert result["cc"] == "client@brand.co.il"
+        assert result["in_reply_to"] == "<orig-77@outlet.com>"
         sent_body = drafts.create.call_args.kwargs["body"]
         assert sent_body["message"]["threadId"] == "thr-77"
         decoded = message_from_bytes(base64.urlsafe_b64decode(sent_body["message"]["raw"]))
         assert decoded["Cc"] == "client@brand.co.il"
+        assert decoded["In-Reply-To"] == "<orig-77@outlet.com>"
+        assert decoded["References"] == "<orig-77@outlet.com>"
         drafts.send.assert_not_called()
         service.users.return_value.messages.return_value.send.assert_not_called()
+
+    def test_create_draft_rejects_newline_in_reply_to(self) -> None:
+        with pytest.raises(ValueError, match="in_reply_to"):
+            create_draft_impl(
+                MagicMock(), to="a@b.com", subject="Re: Hi", body="Ok", in_reply_to="<a@b>\r\nBcc: x@y.com"
+            )
 
     @pytest.mark.parametrize("bad_to", ["", "@", "not-an-email", "a@b"])
     def test_create_draft_rejects_invalid_recipient(self, bad_to: str) -> None:
