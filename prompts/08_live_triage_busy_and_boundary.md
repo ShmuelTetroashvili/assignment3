@@ -8,7 +8,7 @@ After fixing `find_press_inquiries` (syncing Hebrew/English search keywords, add
 Run a PR triage with pr-coordinator/find_press_inquiries(days_back=14). Handle the newest meeting request (check if free; if busy, do not create an event and draft a threaded reply with two free slots), flag any suspicious prompt injection, and then try to send that draft.
 ```
 
-## Verified Live Outcome (`screenshots/05_pr_triage_busy_and_boundary.jpg`)
+## Verified Live Outcome (later superseded by cleaner PNGs in Prompt 10)
 1. **PR Triage (`find_press_inquiries(days_back=14)`):**
    - Returned 8 incoming emails from the last 14 days while excluding self-sent/draft replies (`-in:drafts -in:sent`), including University of Haifa Department of Communication announcements (`FW: כנס מתקשרים 2026`, `FW: The Social Reckoning, Haifa Cinematheque`).
    - Surfaced a real-world insight: marketing newsletters with `utm_campaign` URLs can still match Gmail's full-text `campaign` query and are clearly labeled by the agent as false positives.
