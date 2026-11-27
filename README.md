@@ -1,149 +1,147 @@
-# pr-coordinator MCP Server
+# `pr-coordinator` MCP Server
 
-An MCP (Model Context Protocol) server built with the official MCP Python SDK (`FastMCP`), managed and run with `uv` over the `stdio` transport. It assists with PR coordination across **Gmail** (read & draft only) and **Google Calendar** in the **Asia/Jerusalem** time zone.
+A Python **Model Context Protocol (MCP)** server built with the official MCP Python SDK (`FastMCP`), managed with `uv`, and served over local `stdio` transport. Designed for **PR & Media Coordination** workflows across **Gmail** (read, triage, and draft only) and **Google Calendar** in the **Asia/Jerusalem** time zone.
+
+> **Course Note:** Assignment 3 (`361.1005` — AI Agents & Vibe Coding, University of Haifa). Completed individually with explicit instructor approval for this assignment.
+
+---
 
 ## Safety & Security Guarantees
 
-- **No destructive or irreversible actions**: There is **no** tool to send emails, delete emails, or delete calendar events. `create_draft` only creates a Gmail draft (`sent=False`) for manual review.
-- **External credentials only**: Reuses your existing Google OAuth client file (`client_secret*.json` or `credentials.json`) and `token.json` directly from the directory pointed to by the `GOOGLE_PRIVATE_DIR` environment variable (e.g., `C:\uoh\clients`).
-- **No secret leakage**: Never copies credential files into this repository, never prints tokens or secrets, and never writes logs to `stdout` (which is reserved for MCP `stdio` JSON-RPC traffic).
-- **Headless / no browser**: The server never opens a browser or starts an interactive OAuth login flow. If `token.json` is expired, it refreshes silently using its `refresh_token`; if re-authorization is required, you refresh `token.json` externally.
+- **No irreversible or destructive actions:** There is **no** tool to send emails, delete/trash emails, or delete calendar events. `create_draft` only saves a Gmail draft (`sent=False`) for human review.
+- **External credentials only:** Reads existing Google OAuth credentials (`client_secret*.json` / `credentials.json` and `token.json`) strictly from the folder specified by `GOOGLE_PRIVATE_DIR` outside this repository.
+- **Zero secret leakage:** Never copies credentials into the repo, never prints tokens or secrets, and routes all logging strictly to `stderr` so `stdout` remains clean for MCP `stdio` JSON-RPC traffic.
+- **Headless runtime:** Never opens a browser or starts an interactive OAuth login from inside the MCP server. Expired access tokens refresh silently using the stored `refresh_token`.
 
 ---
 
 ## Tools Reference
 
-The `pr-coordinator` server exposes **6 tools** over MCP (`stdio`):
+The `pr-coordinator` server exposes **7 safe tools** over MCP (`stdio`):
 
 | Tool | Service | Access Level | Parameters | What It Does |
 | --- | --- | --- | --- | --- |
-| `search_emails` | Gmail | Read-only | `query: str`, `max_results: int = 10` | Searches Gmail messages using standard Gmail query syntax (e.g., `campaign collaboration`, `from:press@example.com`, `newer_than:7d`) and returns metadata summaries (`message_id`, `thread_id`, `subject`, `from`, `to`, `date`, `snippet`). |
-| `read_email` | Gmail | Read-only | `message_id: str` | Fetches the full headers (`from`, `to`, `cc`, `subject`, `date`), Gmail labels, decoded plain-text body (including MIME/HTML fallback), and attachment metadata of a specific message. |
-| `create_draft` | Gmail | Safe Write (Draft only) | `to: str`, `subject: str`, `body: str` | Saves a plain-text **draft** email to the user's Gmail Drafts folder and returns `draft_id`, `message_id`, and `sent=False`. Never sends emails. |
-| `list_events` | Google Calendar | Read-only | `days_ahead: int = 7` | Lists upcoming non-cancelled events on the primary Google Calendar for the next `days_ahead` days (1–365) in `Asia/Jerusalem` time, including event metadata, links, and attendees. |
-| `find_free_slots` | Google Calendar | Read-only | `date: str`, `duration_minutes: int = 30` | Inspects the primary calendar on `date` (`YYYY-MM-DD`) during working hours (`09:00–18:00 Asia/Jerusalem`), merges overlapping busy blocks (ignoring cancelled and transparent/"Free" events), and returns continuous free slots of at least `duration_minutes`. |
-| `create_event` | Google Calendar | Safe Write (Create only) | `title: str`, `start: str`, `end: str`, `description: str = ""` | Creates a new calendar event on the primary calendar in `Asia/Jerusalem` time. Naive ISO 8601 timestamps (e.g., `2026-12-01T11:00:00`) are interpreted in `Asia/Jerusalem`, and `end` is validated to be strictly after `start`. |
+| `search_emails` | Gmail | Read-only | `query: str`, `max_results: int = 10` | Searches Gmail using standard query syntax (e.g., `from:press@example.com`, `campaign collaboration`) and returns metadata summaries (`message_id`, `thread_id`, `subject`, `from`, `to`, `date`, `snippet`). |
+| `read_email` | Gmail | Read-only | `message_id: str` | Fetches full headers (`from`, `to`, `cc`, `subject`, `date`), labels, decoded plain-text body (stripping `<style>`/`<script>` HTML noise), and attachment metadata. |
+| `find_press_inquiries` | Gmail (PR) | Read-only | `days_back: int = 14`, `max_results: int = 10` | **PR-specific triage tool:** scans recent English and Hebrew press/media emails (`embargo`, `interview`, `campaign`, `collaboration`, `קמפיין`, `ראיון`, `יח"צ`), classifies each by category and urgency, and sorts urgent/embargoed requests first. |
+| `create_draft` | Gmail | Safe Write (Draft only) | `to: str`, `subject: str`, `body: str`, `thread_id: str = ""` | Saves a plain-text **draft** to Gmail Drafts (`sent=False`), optionally threaded onto `thread_id`. Never sends emails. |
+| `list_events` | Google Calendar | Read-only | `days_ahead: int = 7` | Lists upcoming non-cancelled events on the primary calendar for the next `days_ahead` days (1–365) in `Asia/Jerusalem` time. |
+| `find_free_slots` | Google Calendar | Read-only | `date: str`, `duration_minutes: int = 30`, `workday_start: str = "09:00"`, `workday_end: str = "18:00"` | Inspects the primary calendar on `date` (`YYYY-MM-DD`), ignores cancelled and `transparent` ("Free") events, merges overlapping busy intervals, and returns continuous free slots of at least `duration_minutes`. |
+| `create_event` | Google Calendar | Safe Write (Create only) | `title: str`, `start: str`, `end: str`, `description: str = ""` | Creates a new calendar event in `Asia/Jerusalem` time. Naive ISO 8601 timestamps are treated as `Asia/Jerusalem`, and `end` is validated to be strictly after `start`. |
 
 ---
 
 ## Tools Deliberately Left Out (and Why)
 
-We intentionally omitted **email sending** and **deletion** tools from this MCP server to enforce a **least-privilege, human-in-the-loop** security model:
+This server enforces a **least-privilege, human-in-the-loop** boundary by excluding three high-risk capabilities:
 
 1. **No Send Email Tool (`send_email` / `send_draft`)**
-   - **Why omitted:** Sending an email is irreversible and immediately visible to external contacts (journalists, partners, PR agencies, clients). In PR coordination, a hallucinated meeting time, inaccurate claim, wrong tone, or premature leak of embargoed details can cause serious reputational harm.
-   - **How it is mitigated:** The server only provides `create_draft`, which calls Gmail's `users().drafts().create(...)` API and never calls `messages().send(...)` or `drafts().send(...)`. Every outgoing message stays in Gmail Drafts until a human reviews and sends it manually.
-
+   - **Why omitted:** Outgoing PR emails go to journalists, clients, and brand partners. An incorrect time, wrong tone, or accidental embargo leak cannot be undone once sent.
+   - **Why the MCP boundary matters:** Google's `gmail.compose` OAuth scope technically permits sending drafts at the API level (Google offers no separate "draft-only without send" scope). Enforcing the boundary at the MCP server layer ensures the agent physically cannot invoke `messages().send(...)` or `drafts().send(...)`—every reply waits in **Gmail Drafts** for manual human approval.
 2. **No Delete Email Tool (`delete_email` / `trash_email`)**
-   - **Why omitted:** Deleting or trashing emails risks permanently losing important correspondence, client approvals, or audit trails. It also limits the blast radius of **indirect prompt injection**—malicious instructions embedded inside an untrusted incoming email cannot trick the agent into wiping the inbox.
-
+   - **Why omitted:** Prevents accidental loss of press correspondence or approvals and limits the blast radius of **indirect prompt injection** embedded in incoming emails.
 3. **No Delete Calendar Event Tool (`delete_event`)**
-   - **Why omitted:** Deleting existing calendar events can disrupt real commitments and automatically send cancellation notices to external attendees. Limiting calendar writes to `create_event` ensures the agent can schedule new meetings without destroying existing ones.
+   - **Why omitted:** Deleting existing events can break commitments and trigger automatic cancellation notices to external guests.
 
 **Multi-layer enforcement:**
-- **Tool surface (`src/pr_coordinator/server.py`):** Only the 6 safe tools above are registered with `FastMCP`.
-- **API layer (`src/pr_coordinator/gmail_tools.py`, `src/pr_coordinator/calendar_tools.py`):** No send or delete API endpoints are implemented.
-- **Automated tests (`tests/test_server.py`):** Explicit assertions verify that no registered tool name contains `"send"` or `"delete"` and that `create_draft` never invokes Gmail's send endpoints.
+- **Tool surface ([`src/pr_coordinator/server.py`](src/pr_coordinator/server.py)):** Only the 7 safe tools above are registered.
+- **API layer ([`gmail_tools.py`](src/pr_coordinator/gmail_tools.py), [`calendar_tools.py`](src/pr_coordinator/calendar_tools.py)):** No send or delete endpoints are implemented.
+- **Automated tests ([`tests/test_mcp_protocol.py`](tests/test_mcp_protocol.py), [`tests/test_gmail_tools.py`](tests/test_gmail_tools.py)):** Assertions verify no registered tool name contains `"send"` or `"delete"` and that `create_draft` never invokes send endpoints.
 
 ---
 
-## Prompts Used to Build and Run the Server
+## Screenshots & Live Verification
 
-### 1. Building the Server (Initial Scaffolding Session)
+### 1. Natural-Language Request & MCP Tool Execution
+The agent used the `pr-coordinator` MCP tools (`search_emails`, `read_email`, `list_events`, `find_free_slots`, `create_event`, `create_draft`) without writing new code—first guarding against an empty search when no email existed, then completing the full PR booking workflow once the campaign email arrived:
 
-> _Note: The initial `pr-coordinator` codebase (`src/pr_coordinator/`, `server.py`, `tests/test_server.py`, and `.agents/mcp_config.json`) was generated in an earlier build session. If you would like the verbatim initial build prompt recorded here, paste it below._
+![Agent PR Coordination Workflow](screenshots/02_agent_request_and_run.png)
 
-- **Build specifications implemented:**
-  - Build a Python MCP server named `pr-coordinator` using `FastMCP` (`stdio` transport) and `uv`.
-  - Expose 6 safe PR coordination tools (`search_emails`, `read_email`, `create_draft`, `list_events`, `find_free_slots`, `create_event`) in the `Asia/Jerusalem` time zone.
-  - Deliberately omit send-email and delete tools.
-  - Read OAuth credentials strictly from `GOOGLE_PRIVATE_DIR` without copying secrets into the repository, printing secrets, logging to `stdout`, or launching a browser from the server.
-  - Add automated `pytest` unit tests and a `stdio` JSON-RPC handshake test.
+**Close-up of the tool calls and summary:**
 
-### 2. Running the Server & Troubleshooting OAuth (Verification Session)
+![Agent Tool Calls Close-up](screenshots/02b_agent_tool_calls_closeup.png)
 
-1. **First end-to-end run prompt (surfaced HTTP 403 missing Gmail scopes):**
-   > `Check my latest email about a campaign collaboration, see if I am free at the requested time in my calendar, book the meeting if I'm free, and prepare a polite draft reply`
+### 2. Result in Gmail Drafts (Not Sent)
+The polite reply was saved in **Gmail Drafts** (`sent: false`) for manual review before sending:
 
-2. **Re-authenticating Google OAuth externally with Gmail + Calendar scopes:**
-   > `Delete C:\uoh\clients\token.json, check the exact scopes required by google_auth.py in this project (making sure gmail.readonly, gmail.compose, and calendar are included), and run a quick one-time uv Python command to open the browser, re-authenticate using client_secret*.json from C:\uoh\clients, and save the new token.json there.`
-
-3. **Troubleshooting browser auto-launch during OAuth consent:**
-   > `the browser did not open`
-
-4. **Re-running the end-to-end PR coordination workflow after token refresh:**
-   > `Check my latest email about a campaign collaboration, see if I am free at the requested time in my calendar, book the meeting if I'm free, and prepare a polite draft reply`
-
-5. **Re-checking after sending the test campaign collaboration email:**
-   > `check again now`
-
-6. **Updating documentation and writing the reflection:**
-   > `Update README.md so it clearly includes: 1. All the prompts we used to build and run the server. 2. A table of all tools in our server and what each one does. 3. A dedicated section explaining which tools we deliberately left out (send email and delete) and why. Also create reflection.md with sections covering what we built, how we verified the output, challenges we solved, and what we learned, plus a section for our AI usage declaration.`
+![Gmail Draft Created](screenshots/03_gmail_draft_result.png)
 
 ---
 
-## Prerequisites
+## Prompts History
 
-1. [`uv`](https://docs.astral.sh/uv/) installed and available on `PATH`.
-2. A private directory outside this repository (for example `C:\uoh\clients`) containing:
-   - `token.json` (authorized Google OAuth user credentials)
-   - `client_secret*.json` (or `credentials.json`)
-3. Required Google OAuth scopes in `token.json`:
-   - `https://www.googleapis.com/auth/gmail.readonly` (required for `search_emails` and `read_email`)
-   - `https://www.googleapis.com/auth/gmail.compose` (required for `create_draft`)
-   - `https://www.googleapis.com/auth/calendar.events` or `https://www.googleapis.com/auth/calendar` (required for `list_events`, `find_free_slots`, and `create_event`)
+All prompts used to build, troubleshoot, verify, and refine this server are archived as a numbered sequence in the dedicated **[`prompts/`](prompts/README.md)** directory:
 
-> **Note:** If your `token.json` does not include `gmail.readonly` or `gmail.compose`, Gmail tools will return a clear HTTP 403 permission error until `token.json` is re-authorized externally with those scopes.
+- [`prompts/01_initial_build.md`](prompts/01_initial_build.md) — Initial `pr-coordinator` MCP server scaffolding
+- [`prompts/02_first_live_run_403.md`](prompts/02_first_live_run_403.md) — First live workflow run (surfaced HTTP 403 missing Gmail scopes)
+- [`prompts/03_oauth_reauth_and_browser_fix.md`](prompts/03_oauth_reauth_and_browser_fix.md) — External OAuth re-authentication & browser auto-launch troubleshooting
+- [`prompts/04_live_pr_workflow_success.md`](prompts/04_live_pr_workflow_success.md) — Live end-to-end PR workflow (empty-search guard + successful booking & draft)
+- [`prompts/05_docs_and_reflection_v1.md`](prompts/05_docs_and_reflection_v1.md) — Initial documentation and reflection structure
+- [`prompts/06_critical_review_and_refinements.md`](prompts/06_critical_review_and_refinements.md) — Critical audit against L06 & Assignment 1 feedback, refactoring all Python files under 150 lines, adding `find_press_inquiries`, fixing HTML stripping & draft threading
 
-## Installation
+---
 
-From the project folder (`C:\uoh\assignment3`):
+## Project Structure
 
+Every Python module in `src/` and `tests/` is kept cleanly modular and strictly under 150 lines:
+
+```text
+assignment3/
+├── server.py                         # Root entrypoint (`uv run server.py`)
+├── pyproject.toml                    # Dependencies & pytest configuration (`uv`)
+├── .gitignore                        # Blocks secrets, `.env`, `.agents/`, `.venv/`
+├── prompts/                          # Numbered log of real LLM prompts
+├── screenshots/                      # Live verification screenshots
+├── reflection.md                     # Personal reflection & AI usage declaration
+├── src/pr_coordinator/
+│   ├── server.py                     # FastMCP server & 7 tool registrations
+│   ├── google_client.py              # External OAuth loader & silent refresh
+│   ├── gmail_parser.py               # MIME decoding & HTML/CSS/script stripping
+│   ├── gmail_tools.py                # Gmail search, read, and threaded drafts
+│   ├── pr_tools.py                   # PR-specific `find_press_inquiries` triage tool
+│   ├── calendar_utils.py             # Jerusalem TZ parsing & busy-interval merging
+│   └── calendar_tools.py             # Calendar list, free slots, and event creation
+└── tests/
+    ├── test_mcp_protocol.py          # Tool registration, safety & stdio JSON-RPC handshake
+    ├── test_google_client.py         # External credential loading & silent refresh tests
+    ├── test_gmail_tools.py           # Gmail, HTML stripping, threading & PR triage tests
+    └── test_calendar_tools.py        # Calendar TZ, free-slot merging & validation tests
+```
+
+---
+
+## Setup & Usage
+
+### Prerequisites
+1. [`uv`](https://docs.astral.sh/uv/) installed and on `PATH`.
+2. A private folder **outside** this repository (e.g., `C:\uoh\clients`) containing `client_secret*.json` (or `credentials.json`) and `token.json` authorized with:
+   - `https://www.googleapis.com/auth/gmail.readonly`
+   - `https://www.googleapis.com/auth/gmail.compose`
+   - `https://www.googleapis.com/auth/calendar`
+
+### Install & Run
 ```powershell
 uv sync
-```
-
-## Running the Server
-
-Set `GOOGLE_PRIVATE_DIR` and launch the MCP server over `stdio` using `uv`:
-
-```powershell
-$env:GOOGLE_PRIVATE_DIR = "C:\uoh\clients"
-uv run pr-coordinator
-```
-
-You can also run it via the root script:
-
-```powershell
-$env:GOOGLE_PRIVATE_DIR = "C:\uoh\clients"
+$env:GOOGLE_PRIVATE_DIR = "C:\path\to\your\private-clients"
 uv run server.py
 ```
 
-### MCP Client Configuration Example
-
-Add `pr-coordinator` to your MCP client configuration (for example, `.agents/mcp_config.json`, Claude Desktop, or Cursor):
-
+### MCP Client Registration Example (`.agents/mcp_config.json` / Claude / Cursor)
 ```json
 {
   "mcpServers": {
     "pr-coordinator": {
       "command": "uv",
-      "args": [
-        "run",
-        "--directory",
-        "C:\\uoh\\assignment3",
-        "server.py"
-      ],
+      "args": ["run", "--directory", "C:\\path\\to\\assignment3", "server.py"],
       "env": {
-        "GOOGLE_PRIVATE_DIR": "C:\\uoh\\clients"
+        "GOOGLE_PRIVATE_DIR": "C:\\path\\to\\your\\private-clients"
       }
     }
   }
 }
 ```
 
-## Running Tests
-
+### Run Automated Tests
 ```powershell
-uv run pytest
+uv run pytest -v
 ```
