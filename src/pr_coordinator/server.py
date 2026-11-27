@@ -1,8 +1,8 @@
 """FastMCP stdio server for pr-coordinator.
 
-Exposes six safe PR coordination tools across Gmail (read & draft only) and
+Exposes safe PR coordination tools across Gmail (read & draft only) and
 Google Calendar (Asia/Jerusalem time zone). No tool sends emails or deletes
-emails or events.
+emails or calendar events.
 """
 
 from __future__ import annotations
@@ -36,94 +36,79 @@ mcp = FastMCP(
     "pr-coordinator",
     instructions=(
         "PR Coordinator MCP server for Gmail (read and draft only) and Google Calendar "
-        "in the Asia/Jerusalem time zone. Never sends emails and never deletes emails or events."
+        "in Asia/Jerusalem time. Never sends emails and never deletes emails or events."
     ),
 )
 
 
 @mcp.tool()
 def search_emails(query: str, max_results: int = 10) -> dict[str, Any]:
-    """Search Gmail messages matching a Gmail query string and return metadata summaries.
+    """Search Gmail messages using Gmail query syntax and return metadata summaries.
 
-    Args:
-        query: Gmail search query (e.g., 'from:press@example.com', 'subject:embargo', 'newer_than:7d').
-        max_results: Maximum number of matching messages to return (1 to 100, default 10).
-
-    Returns:
-        A dictionary containing the query, result count, and matching email summaries
-        (message_id, thread_id, subject, from, to, date, snippet). Read-only.
+    Read-only. Does not modify, send, or delete emails.
+    Args: query (e.g., 'from:press@example.com'), max_results (1-25, default 10).
     """
-    service = get_gmail_service()
-    return search_emails_impl(service, query=query, max_results=max_results)
+    return search_emails_impl(get_gmail_service(), query=query, max_results=max_results)
 
 
 @mcp.tool()
 def read_email(message_id: str) -> dict[str, Any]:
-    """Read the full headers, body text, and attachment metadata of a specific Gmail message.
+    """Read full headers, plain-text body, and attachment metadata of one Gmail message.
 
-    Args:
-        message_id: The Gmail message ID (for example, returned by search_emails).
-
-    Returns:
-        A dictionary with message headers (subject, from, to, cc, date), labels,
-        snippet, decoded plain-text body, and attachment metadata. Read-only.
+    Read-only. Args: message_id (returned by search_emails).
     """
-    service = get_gmail_service()
-    return read_email_impl(service, message_id=message_id)
+    return read_email_impl(get_gmail_service(), message_id=message_id)
 
 
 @mcp.tool()
-def create_draft(to: str, subject: str, body: str) -> dict[str, Any]:
-    """Create a Gmail DRAFT email only without sending it.
+def create_draft(
+    to: str,
+    subject: str,
+    body: str,
+    thread_id: str = "",
+) -> dict[str, Any]:
+    """Create a Gmail DRAFT email only (never sends).
 
-    The draft is saved to the user's Gmail Drafts folder for manual review.
-    This tool never sends emails.
-
-    Args:
-        to: Recipient email address (e.g., 'journalist@outlet.com').
-        subject: Subject line for the draft email.
-        body: Plain-text body content of the draft email.
-
-    Returns:
-        A dictionary confirming the draft creation with draft_id, message_id,
-        and sent=False.
+    Saves the draft to Gmail Drafts for manual human review. Pass optional thread_id
+    to attach the draft as a threaded reply to an existing conversation.
     """
-    service = get_gmail_service()
-    return create_draft_impl(service, to=to, subject=subject, body=body)
+    return create_draft_impl(
+        get_gmail_service(),
+        to=to,
+        subject=subject,
+        body=body,
+        thread_id=thread_id,
+    )
 
 
 @mcp.tool()
 def list_events(days_ahead: int = 7) -> dict[str, Any]:
-    """List upcoming Google Calendar events from the primary calendar in Asia/Jerusalem time.
+    """List upcoming Google Calendar events in Asia/Jerusalem time.
 
-    Args:
-        days_ahead: Number of days from now to look ahead (1 to 365, default 7).
-
-    Returns:
-        A dictionary with the Asia/Jerusalem time window and a list of upcoming events
-        (event_id, title, start, end, description, location, status, html_link, attendees).
+    Read-only. Args: days_ahead (1-365, default 7).
     """
-    service = get_calendar_service()
-    return list_events_impl(service, days_ahead=days_ahead)
+    return list_events_impl(get_calendar_service(), days_ahead=days_ahead)
 
 
 @mcp.tool()
-def find_free_slots(date: str, duration_minutes: int = 30) -> dict[str, Any]:
-    """Find available free time slots on a specific date in the Asia/Jerusalem time zone.
+def find_free_slots(
+    date: str,
+    duration_minutes: int = 30,
+    workday_start: str = "09:00",
+    workday_end: str = "18:00",
+) -> dict[str, Any]:
+    """Find free slots on date (YYYY-MM-DD) in Asia/Jerusalem time.
 
-    Checks the primary Google Calendar during working hours (09:00-18:00 Asia/Jerusalem)
-    and returns all continuous free intervals that are at least duration_minutes long.
-
-    Args:
-        date: Target date in YYYY-MM-DD format (e.g., '2026-11-27').
-        duration_minutes: Minimum required slot length in minutes (1 to 540, default 30).
-
-    Returns:
-        A dictionary listing available free slots with ISO timestamps, local HH:MM times,
-        and slot duration in minutes.
+    Read-only. Checks working hours (default 09:00-18:00) and returns continuous free
+    intervals of at least duration_minutes.
     """
-    service = get_calendar_service()
-    return find_free_slots_impl(service, date=date, duration_minutes=duration_minutes)
+    return find_free_slots_impl(
+        get_calendar_service(),
+        date=date,
+        duration_minutes=duration_minutes,
+        workday_start=workday_start,
+        workday_end=workday_end,
+    )
 
 
 @mcp.tool()
@@ -133,22 +118,12 @@ def create_event(
     end: str,
     description: str = "",
 ) -> dict[str, Any]:
-    """Create a new event on the primary Google Calendar in the Asia/Jerusalem time zone.
+    """Create a new event on the primary Google Calendar in Asia/Jerusalem time.
 
-    Args:
-        title: Event title/summary.
-        start: Start date and time in ISO 8601 format (e.g., '2026-11-27T10:00:00' or
-            '2026-11-27T10:00:00+02:00'). Naive timestamps are treated as Asia/Jerusalem.
-        end: End date and time in ISO 8601 format, strictly after start.
-        description: Optional event description or agenda notes.
-
-    Returns:
-        A dictionary confirming the created event with event_id, title, start, end,
-        timezone, description, and html_link.
+    Creates only (never deletes). start/end must be ISO 8601 (naive = Asia/Jerusalem).
     """
-    service = get_calendar_service()
     return create_event_impl(
-        service,
+        get_calendar_service(),
         title=title,
         start=start,
         end=end,

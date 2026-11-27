@@ -7,111 +7,23 @@ from __future__ import annotations
 
 import base64
 from email.message import EmailMessage
-import html
-import re
 from typing import Any
 
 from googleapiclient.errors import HttpError
 
-MAX_SEARCH_RESULTS = 100
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
+from pr_coordinator.gmail_parser import (
+    extract_body_and_attachments,
+    extract_headers,
+    format_gmail_http_error,
+)
 
-
-def _format_http_error(exc: HttpError, action: str) -> RuntimeError:
-    """Convert a Google API HttpError into a clear, secret-free RuntimeError."""
-    status = getattr(exc.resp, "status", None)
-    if status == 403:
-        return RuntimeError(
-            f"Gmail permission denied (HTTP 403) while attempting to {action}. "
-            "Ensure token.json in GOOGLE_PRIVATE_DIR includes the required Gmail scope "
-            "(for example, gmail.readonly for searching/reading and gmail.compose for drafts)."
-        )
-    if status == 404:
-        return RuntimeError(f"Gmail resource not found (HTTP 404) while attempting to {action}.")
-    return RuntimeError(
-        f"Gmail API error (HTTP {status or 'unknown'}) while attempting to {action}."
-    )
-
-
-def _extract_headers(headers: list[dict[str, str]] | None) -> dict[str, str]:
-    """Map selected RFC 2822 header names (lowercased) to their values."""
-    wanted = {"from", "to", "cc", "subject", "date"}
-    parsed: dict[str, str] = {}
-    for item in headers or []:
-        name = (item.get("name") or "").lower()
-        if name in wanted and name not in parsed:
-            parsed[name] = item.get("value") or ""
-    return parsed
-
-
-def _decode_base64url(data: str) -> str:
-    """Decode Gmail base64url-encoded payload bytes into UTF-8 text."""
-    padded = data + "=" * (-len(data) % 4)
-    raw_bytes = base64.urlsafe_b64decode(padded.encode("ascii"))
-    return raw_bytes.decode("utf-8", errors="replace")
-
-
-def _strip_html(raw_html: str) -> str:
-    """Convert basic HTML email bodies to readable plain text."""
-    text = re.sub(r"(?i)<br\s*/?>", "\n", raw_html)
-    text = re.sub(r"(?i)</p\s*>", "\n\n", text)
-    text = _HTML_TAG_RE.sub("", text)
-    return html.unescape(text).strip()
-
-
-def _extract_body_and_attachments(
-    payload: dict[str, Any] | None,
-) -> tuple[str, list[dict[str, Any]]]:
-    """Walk MIME parts to extract the best text body and attachment metadata."""
-    plain_parts: list[str] = []
-    html_parts: list[str] = []
-    attachments: list[dict[str, Any]] = []
-
-    def _walk(part: dict[str, Any]) -> None:
-        mime_type = (part.get("mimeType") or "").lower()
-        filename = part.get("filename") or ""
-        body = part.get("body") or {}
-
-        if filename:
-            attachments.append(
-                {
-                    "filename": filename,
-                    "mime_type": mime_type or "application/octet-stream",
-                    "size_bytes": body.get("size", 0),
-                }
-            )
-
-        data = body.get("data")
-        if data and not filename:
-            decoded = _decode_base64url(data)
-            if mime_type == "text/plain":
-                plain_parts.append(decoded)
-            elif mime_type == "text/html":
-                html_parts.append(decoded)
-            elif not part.get("parts"):
-                plain_parts.append(decoded)
-
-        for child in part.get("parts") or []:
-            if isinstance(child, dict):
-                _walk(child)
-
-    if isinstance(payload, dict):
-        _walk(payload)
-
-    if plain_parts:
-        body_text = "\n\n".join(p.strip() for p in plain_parts if p.strip())
-    elif html_parts:
-        body_text = "\n\n".join(_strip_html(p) for p in html_parts if p.strip())
-    else:
-        body_text = ""
-
-    return body_text, attachments
+MAX_SEARCH_RESULTS = 25
 
 
 def search_emails_impl(service: Any, query: str, max_results: int = 10) -> dict[str, Any]:
     """Search Gmail messages and return metadata summaries."""
-    if not isinstance(max_results, int) or max_results < 1:
-        raise ValueError("max_results must be a positive integer (1 to 100).")
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or max_results < 1:
+        raise ValueError("max_results must be a positive integer (1 to 25).")
     clamped_max = min(max_results, MAX_SEARCH_RESULTS)
     clean_query = (query or "").strip()
 
@@ -123,12 +35,10 @@ def search_emails_impl(service: Any, query: str, max_results: int = 10) -> dict[
             .execute()
         )
     except HttpError as exc:
-        raise _format_http_error(exc, "search emails") from exc
+        raise format_gmail_http_error(exc, "search emails") from exc
 
-    stubs = response.get("messages") or []
     messages: list[dict[str, Any]] = []
-
-    for stub in stubs:
+    for stub in response.get("messages") or []:
         msg_id = stub.get("id")
         if not msg_id:
             continue
@@ -145,9 +55,9 @@ def search_emails_impl(service: Any, query: str, max_results: int = 10) -> dict[
                 .execute()
             )
         except HttpError as exc:
-            raise _format_http_error(exc, f"fetch metadata for message {msg_id}") from exc
+            raise format_gmail_http_error(exc, f"fetch metadata for message {msg_id}") from exc
 
-        headers = _extract_headers((detail.get("payload") or {}).get("headers"))
+        headers = extract_headers((detail.get("payload") or {}).get("headers"))
         messages.append(
             {
                 "message_id": detail.get("id", msg_id),
@@ -160,11 +70,7 @@ def search_emails_impl(service: Any, query: str, max_results: int = 10) -> dict[
             }
         )
 
-    return {
-        "query": clean_query,
-        "count": len(messages),
-        "messages": messages,
-    }
+    return {"query": clean_query, "count": len(messages), "messages": messages}
 
 
 def read_email_impl(service: Any, message_id: str) -> dict[str, Any]:
@@ -175,17 +81,14 @@ def read_email_impl(service: Any, message_id: str) -> dict[str, Any]:
 
     try:
         detail = (
-            service.users()
-            .messages()
-            .get(userId="me", id=clean_id, format="full")
-            .execute()
+            service.users().messages().get(userId="me", id=clean_id, format="full").execute()
         )
     except HttpError as exc:
-        raise _format_http_error(exc, f"read message {clean_id}") from exc
+        raise format_gmail_http_error(exc, f"read message {clean_id}") from exc
 
     payload = detail.get("payload") or {}
-    headers = _extract_headers(payload.get("headers"))
-    body_text, attachments = _extract_body_and_attachments(payload)
+    headers = extract_headers(payload.get("headers"))
+    body_text, attachments = extract_body_and_attachments(payload)
 
     return {
         "message_id": detail.get("id", clean_id),
@@ -202,10 +105,17 @@ def read_email_impl(service: Any, message_id: str) -> dict[str, Any]:
     }
 
 
-def create_draft_impl(service: Any, to: str, subject: str, body: str) -> dict[str, Any]:
-    """Create a Gmail draft email only (never sends)."""
+def create_draft_impl(
+    service: Any,
+    to: str,
+    subject: str,
+    body: str,
+    thread_id: str = "",
+) -> dict[str, Any]:
+    """Create a Gmail draft email only (never sends). Supports optional threading."""
     clean_to = (to or "").strip()
     clean_subject = (subject or "").strip()
+    clean_thread = (thread_id or "").strip()
     if not clean_to or "@" not in clean_to:
         raise ValueError("to must be a valid recipient email address.")
     if not clean_subject:
@@ -217,16 +127,14 @@ def create_draft_impl(service: Any, to: str, subject: str, body: str) -> dict[st
     message.set_content(body or "")
 
     encoded_raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+    draft_payload: dict[str, Any] = {"message": {"raw": encoded_raw}}
+    if clean_thread:
+        draft_payload["message"]["threadId"] = clean_thread
 
     try:
-        draft = (
-            service.users()
-            .drafts()
-            .create(userId="me", body={"message": {"raw": encoded_raw}})
-            .execute()
-        )
+        draft = service.users().drafts().create(userId="me", body=draft_payload).execute()
     except HttpError as exc:
-        raise _format_http_error(exc, "create email draft") from exc
+        raise format_gmail_http_error(exc, "create email draft") from exc
 
     draft_msg = draft.get("message") or {}
     return {
@@ -234,6 +142,7 @@ def create_draft_impl(service: Any, to: str, subject: str, body: str) -> dict[st
         "sent": False,
         "draft_id": draft.get("id", ""),
         "message_id": draft_msg.get("id", ""),
+        "thread_id": draft_msg.get("threadId", clean_thread),
         "to": clean_to,
         "subject": clean_subject,
     }
