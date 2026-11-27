@@ -100,6 +100,10 @@ class TestGmailAndPrTools:
         service.users.return_value.messages.return_value.send.assert_not_called()
 
     def test_find_press_inquiries_prioritizes_embargo_and_classifies(self) -> None:
+        from pr_coordinator.pr_tools import PR_SEARCH_TERMS
+
+        assert '\\"' not in PR_SEARCH_TERMS
+        assert PR_SEARCH_TERMS.count('"') % 2 == 0
         service = MagicMock()
         msgs = service.users.return_value.messages.return_value
         msgs.list.return_value.execute.return_value = {

@@ -12,8 +12,8 @@ from pr_coordinator.gmail_tools import MAX_SEARCH_RESULTS, search_emails_impl
 
 PR_SEARCH_TERMS = (
     'press OR interview OR embargo OR campaign OR collaboration OR journalist '
-    'OR media OR partnership OR "press release" OR "brand" '
-    'OR קמפיין OR ראיון OR "יח\\"צ" OR "שיתוף פעולה"'
+    'OR media OR partnership OR "press release" OR brand '
+    'OR קמפיין OR ראיון OR "יחסי ציבור" OR "שיתוף פעולה"'
 )
 
 _CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
@@ -23,7 +23,7 @@ _CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
         "campaign_collaboration",
         ("campaign", "collaboration", "partnership", "sponsor", "brand", "קמפיין", "שיתוף פעולה"),
     ),
-    ("media_inquiry", ("press", "journalist", "media", "reporter", "quote", 'יח"צ', "תקשורת")),
+    ("media_inquiry", ("press", "journalist", "media", "reporter", "quote", "יחסי ציבור", "תקשורת")),
 ]
 
 _URGENT_TERMS = ("urgent", "embargo", "deadline", "asap", "today", "eod", "דחוף", "אמברגו")
