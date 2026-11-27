@@ -51,6 +51,7 @@ class TestMcpRegistration:
         expected = {
             "search_emails",
             "read_email",
+            "find_press_inquiries",
             "create_draft",
             "list_events",
             "find_free_slots",
@@ -116,6 +117,7 @@ class TestMcpRegistration:
         assert tool_names == {
             "search_emails",
             "read_email",
+            "find_press_inquiries",
             "create_draft",
             "list_events",
             "find_free_slots",

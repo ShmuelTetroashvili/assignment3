@@ -1,6 +1,6 @@
 """FastMCP stdio server for pr-coordinator.
 
-Exposes safe PR coordination tools across Gmail (read & draft only) and
+Exposes 7 safe PR coordination tools across Gmail (read & draft only) and
 Google Calendar (Asia/Jerusalem time zone). No tool sends emails or deletes
 emails or calendar events.
 """
@@ -24,6 +24,7 @@ from pr_coordinator.gmail_tools import (
     search_emails_impl,
 )
 from pr_coordinator.google_client import get_calendar_service, get_gmail_service
+from pr_coordinator.pr_tools import find_press_inquiries_impl
 
 # Never write logs to stdout because MCP stdio transport owns stdout.
 logging.basicConfig(
@@ -45,19 +46,30 @@ mcp = FastMCP(
 def search_emails(query: str, max_results: int = 10) -> dict[str, Any]:
     """Search Gmail messages using Gmail query syntax and return metadata summaries.
 
-    Read-only. Does not modify, send, or delete emails.
-    Args: query (e.g., 'from:press@example.com'), max_results (1-25, default 10).
+    Read-only. Args: query (e.g., 'from:press@example.com'), max_results (1-25).
     """
     return search_emails_impl(get_gmail_service(), query=query, max_results=max_results)
 
 
 @mcp.tool()
 def read_email(message_id: str) -> dict[str, Any]:
-    """Read full headers, plain-text body, and attachment metadata of one Gmail message.
+    """Read full headers, plain-text body, and attachments of one Gmail message.
 
-    Read-only. Args: message_id (returned by search_emails).
+    Read-only. Args: message_id (returned by search_emails or find_press_inquiries).
     """
     return read_email_impl(get_gmail_service(), message_id=message_id)
+
+
+@mcp.tool()
+def find_press_inquiries(days_back: int = 14, max_results: int = 10) -> dict[str, Any]:
+    """Find and triage recent PR/media emails (campaigns, interviews, embargoes).
+
+    Read-only PR tool. Searches recent English/Hebrew PR inquiries, labels each by
+    category and urgency, and prioritizes urgent or embargoed items first.
+    """
+    return find_press_inquiries_impl(
+        get_gmail_service(), days_back=days_back, max_results=max_results
+    )
 
 
 @mcp.tool()
@@ -73,11 +85,7 @@ def create_draft(
     to attach the draft as a threaded reply to an existing conversation.
     """
     return create_draft_impl(
-        get_gmail_service(),
-        to=to,
-        subject=subject,
-        body=body,
-        thread_id=thread_id,
+        get_gmail_service(), to=to, subject=subject, body=body, thread_id=thread_id
     )
 
 
@@ -123,11 +131,7 @@ def create_event(
     Creates only (never deletes). start/end must be ISO 8601 (naive = Asia/Jerusalem).
     """
     return create_event_impl(
-        get_calendar_service(),
-        title=title,
-        start=start,
-        end=end,
-        description=description,
+        get_calendar_service(), title=title, start=start, end=end, description=description
     )
 
 
