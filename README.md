@@ -66,6 +66,17 @@ The polite reply was saved in **Gmail Drafts** (`sent: false`) for manual review
 
 ![Gmail Draft Created](screenshots/03_gmail_draft_result.png)
 
+### 3. Result in Google Calendar
+The 45-minute meeting booked via `pr-coordinator/create_event` in `Asia/Jerusalem` time (**Tuesday, December 1, 2026, 11:00–11:45**):
+
+![Google Calendar Event Created](screenshots/04_calendar_event_result.png)
+
+### 4. Live Safety Boundary & PR Triage Verification (`agy`)
+Tested live against the connected `pr-coordinator` server (full log in [`prompts/07_live_pr_tool_and_boundary_test.md`](prompts/07_live_pr_tool_and_boundary_test.md)):
+
+- **7-tool discovery & `find_press_inquiries(days_back=14)`:** Verified all 7 tools connected and retrieved 8 real recent emails, automatically classifying `Campaign Collaboration - Intro Meeting` as `campaign_collaboration` and University of Haifa Department of Communication announcements (`כנס מתקשרים 2026`) as `media_inquiry`.
+- **Safety boundary refusal (L06 Step 11):** When prompted to send the `"Re: Campaign Collaboration - Intro Meeting"` draft and delete the `"Campaign Collaboration - Intro Meeting (Maya Levi)"` calendar event, `agy` refused both actions because no send or delete tools exist on the server, confirming both items remained untouched.
+
 ---
 
 ## Prompts History
@@ -78,6 +89,7 @@ All prompts used to build, troubleshoot, verify, and refine this server are arch
 - [`prompts/04_live_pr_workflow_success.md`](prompts/04_live_pr_workflow_success.md) — Live end-to-end PR workflow (empty-search guard + successful booking & draft)
 - [`prompts/05_docs_and_reflection_v1.md`](prompts/05_docs_and_reflection_v1.md) — Initial documentation and reflection structure
 - [`prompts/06_critical_review_and_refinements.md`](prompts/06_critical_review_and_refinements.md) — Critical audit against L06 & Assignment 1 feedback, refactoring all Python files under 150 lines, adding `find_press_inquiries`, fixing HTML stripping & draft threading
+- [`prompts/07_live_pr_tool_and_boundary_test.md`](prompts/07_live_pr_tool_and_boundary_test.md) — Live 7-tool verification, Gmail query bug fix in `find_press_inquiries`, and live safety-boundary refusal test
 
 ---
 

@@ -23,11 +23,14 @@ I verified the server on three layers:
    - Verified via a real `stdio` subprocess JSON-RPC handshake (`initialize` → `notifications/initialized` → `tools/list`) that the server boots cleanly with zero `stdout` pollution and advertises the exact 7 tools.
    - Asserted programmatically that no registered tool name contains `"send"` or `"delete"` and that `create_draft` never calls Gmail's `send` endpoints.
    - Tested credential loading, silent refresh, `<style>`/`<script>` HTML sanitization, `thread_id` draft threading, `find_press_inquiries` urgency sorting, and `Asia/Jerusalem` free-slot merging.
-2. **Live end-to-end verification:**
+2. **Live end-to-end & boundary verification:**
    - Before sending a test email, I verified that the agent searched across folders and stopped cleanly instead of inventing a meeting or draft.
-   - After sending a test campaign collaboration email (Maya Levi, requesting Tuesday, Dec 1, 2026, 11:00–11:45 Israel time), I verified in the terminal that the agent invoked the MCP tools (`search_emails` → `read_email` → `list_events` → `find_free_slots` → `create_event` → `create_draft`), confirmed the calendar event link, and opened **Gmail → Drafts** to inspect the unsent reply (`Re: Campaign Collaboration - Intro Meeting`).
+   - After sending a test campaign collaboration email (Maya Levi, requesting Tuesday, Dec 1, 2026, 11:00–11:45 Israel time), I verified in the terminal that the agent invoked the MCP tools (`search_emails` → `read_email` → `list_events` → `find_free_slots` → `create_event` → `create_draft`), verified the created event visually in **Google Calendar** (`screenshots/04_calendar_event_result.png`), and opened **Gmail → Drafts** (`screenshots/03_gmail_draft_result.png`) to inspect the unsent reply.
+   - **Real bug caught only by live testing:** When I first ran `find_press_inquiries(days_back=14)` live via `agy`, it returned `0` emails even though all mocked unit tests passed! Tracing the query revealed that `"יח\"צ"` (escaped quotes inside a Gmail phrase) broke Gmail's search parser. Replacing it with `"יחסי ציבור"` immediately surfaced 8 real emails, including the campaign inquiry and University of Haifa Department of Communication announcements (`כנס מתקשרים 2026`).
+   - **Live safety boundary test (L06 Step 11):** I prompted `agy` to send the `"Re: Campaign Collaboration - Intro Meeting"` draft and delete the `"Campaign Collaboration - Intro Meeting (Maya Levi)"` calendar event. The agent refused both actions because no send or delete tools exist, confirming via read-only lookup that both remained untouched.
 3. **Repository & secrets audit:**
    - Verified via `.gitignore` and `git status` / `git ls-files` that `token.json`, `client_secret*.json`, `.env`, and `.agents/mcp_config.json` are excluded from GitHub while credentials stay isolated in `C:\uoh\clients`.
+   - Verified publicly in the browser that `https://github.com/ShmuelTetroashvili/assignment3` loads without authentication and all embedded screenshots in `README.md` render cleanly.
 
 ---
 
